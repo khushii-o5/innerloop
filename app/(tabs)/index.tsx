@@ -1,98 +1,137 @@
-import { Image } from 'expo-image';
-import { Platform, StyleSheet } from 'react-native';
-
-import { HelloWave } from '@/components/hello-wave';
-import ParallaxScrollView from '@/components/parallax-scroll-view';
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { Link } from 'expo-router';
+import React, { useEffect, useState } from 'react';
+import { View, Text, ScrollView, StyleSheet } from 'react-native';
+import { router } from 'expo-router';
+import { TextureBackground } from '@/components/TextureBackground';
+import { RitualCard } from '@/components/RitualCard';
+import { useAuth } from '@/context/AuthContext';
+import { supabase } from '@/lib/supabase';
+import { Colors, Fonts } from '@/constants/theme';
 
 export default function HomeScreen() {
-  return (
-    <ParallaxScrollView
-      headerBackgroundColor={{ light: '#A1CEDC', dark: '#1D3D47' }}
-      headerImage={
-        <Image
-          source={require('@/assets/images/partial-react-logo.png')}
-          style={styles.reactLogo}
-        />
-      }>
-      <ThemedView style={styles.titleContainer}>
-        <ThemedText type="title">Welcome!</ThemedText>
-        <HelloWave />
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 1: Try it</ThemedText>
-        <ThemedText>
-          Edit <ThemedText type="defaultSemiBold">app/(tabs)/index.tsx</ThemedText> to see changes.
-          Press{' '}
-          <ThemedText type="defaultSemiBold">
-            {Platform.select({
-              ios: 'cmd + d',
-              android: 'cmd + m',
-              web: 'F12',
-            })}
-          </ThemedText>{' '}
-          to open developer tools.
-        </ThemedText>
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <Link href="/modal">
-          <Link.Trigger>
-            <ThemedText type="subtitle">Step 2: Explore</ThemedText>
-          </Link.Trigger>
-          <Link.Preview />
-          <Link.Menu>
-            <Link.MenuAction title="Action" icon="cube" onPress={() => alert('Action pressed')} />
-            <Link.MenuAction
-              title="Share"
-              icon="square.and.arrow.up"
-              onPress={() => alert('Share pressed')}
-            />
-            <Link.Menu title="More" icon="ellipsis">
-              <Link.MenuAction
-                title="Delete"
-                icon="trash"
-                destructive
-                onPress={() => alert('Delete pressed')}
-              />
-            </Link.Menu>
-          </Link.Menu>
-        </Link>
+  const { username, groupCode, groupId } = useAuth();
+  const [crosswordStatus, setCrosswordStatus] = useState<'OPEN' | 'CLOSED' | 'LIVE' | 'COLLECTING' | 'CLUE'>('COLLECTING');
+  const [week, setWeek] = useState(1);
 
-        <ThemedText>
-          {`Tap the Explore tab to learn more about what's included in this starter app.`}
-        </ThemedText>
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 3: Get a fresh start</ThemedText>
-        <ThemedText>
-          {`When you're ready, run `}
-          <ThemedText type="defaultSemiBold">npm run reset-project</ThemedText> to get a fresh{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> directory. This will move the current{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> to{' '}
-          <ThemedText type="defaultSemiBold">app-example</ThemedText>.
-        </ThemedText>
-      </ThemedView>
-    </ParallaxScrollView>
+  useEffect(() => {
+    if (!groupId) return;
+
+    const fetchGroup = async () => {
+      const { data } = await supabase.from('groups').select('crossword_status, current_week').eq('id', groupId).single();
+      if (data) {
+        setCrosswordStatus(data.crossword_status);
+        setWeek(data.current_week);
+      }
+    };
+    
+    fetchGroup();
+
+    const channel = supabase.channel(`home_group_${groupId}`)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'groups', filter: `id=eq.${groupId}` }, 
+        (payload) => {
+          setCrosswordStatus(payload.new.crossword_status);
+          setWeek(payload.new.current_week);
+        }
+      ).subscribe();
+
+    return () => { supabase.removeChannel(channel); };
+  }, [groupId]);
+
+  return (
+    <TextureBackground>
+      <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
+        {/* Header */}
+        <View style={styles.headerBlock}>
+          <Text style={styles.wordmark}>INNERLOOP</Text>
+          <View style={styles.weekBadge}>
+            <Text style={styles.weekText}>WEEK 0{week} · 2025</Text>
+          </View>
+        </View>
+
+        <View style={styles.groupInfo}>
+          <Text style={styles.groupLabel}>YOUR CIRCLE</Text>
+          <Text style={styles.groupName}>
+            {groupCode}{' '}
+            <Text style={styles.greeting}>(Hi, {username})</Text>
+          </Text>
+        </View>
+
+        {/* Rituals Stack */}
+        <View style={styles.rituals}>
+          <RitualCard
+            title="The Crossword"
+            status={crosswordStatus as any}
+            subInfo={crosswordStatus === 'LIVE' ? "Active now! Go solve." : "Awaiting inputs from the circle."}
+            submittedCount={crosswordStatus === 'LIVE' ? 6 : 4}
+            totalCount={6}
+            onPress={() => router.push('/crossword')}
+          />
+
+          <RitualCard
+            title="This Week's Question"
+            status="OPEN"
+            subInfo="What was the absolute worst..."
+            submittedCount={2}
+            totalCount={6}
+          />
+
+          <RitualCard
+            title="Weekly Scroll"
+            status="LIVE"
+            subInfo="12 frames dropped so far. Don't forget your photo."
+            submittedCount={5}
+            totalCount={6}
+            onPress={() => router.push('/scroll')}
+          />
+        </View>
+      </ScrollView>
+    </TextureBackground>
   );
 }
 
 const styles = StyleSheet.create({
-  titleContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
+  scroll: { flex: 1 },
+  content: { paddingHorizontal: 24, paddingTop: 64, paddingBottom: 32 },
+  headerBlock: { alignItems: 'center', marginBottom: 40 },
+  wordmark: {
+    fontFamily: Fonts.serif,
+    fontSize: 48,
+    color: Colors.ink,
+    letterSpacing: 6,
+    textTransform: 'uppercase',
   },
-  stepContainer: {
-    gap: 8,
-    marginBottom: 8,
+  weekBadge: {
+    marginTop: 8,
+    borderBottomWidth: 3,
+    borderBottomColor: Colors.saffron,
+    paddingBottom: 4,
   },
-  reactLogo: {
-    height: 178,
-    width: 290,
-    bottom: 0,
-    left: 0,
-    position: 'absolute',
+  weekText: {
+    fontFamily: Fonts.mono,
+    fontSize: 13,
+    color: Colors.ink,
   },
+  groupInfo: { marginBottom: 16 },
+  groupLabel: {
+    fontFamily: Fonts.mono,
+    fontSize: 10,
+    color: Colors.saffron,
+    letterSpacing: 3,
+    textTransform: 'uppercase',
+    marginBottom: 4,
+  },
+  groupName: {
+    fontFamily: Fonts.sansBold,
+    fontSize: 18,
+    color: Colors.ink,
+    letterSpacing: 3,
+    textTransform: 'uppercase',
+  },
+  greeting: {
+    fontFamily: Fonts.sans,
+    fontWeight: '400',
+    fontSize: 14,
+    opacity: 0.5,
+    textTransform: 'lowercase',
+  },
+  rituals: { marginTop: 8 },
 });
